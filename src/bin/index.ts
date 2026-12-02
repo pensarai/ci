@@ -35,7 +35,7 @@ program
   )
   .option(
     "--allow-host <host>",
-    "With --url: a host the run may reach but never attack, e.g. a staging identity provider. Repeatable (or set PENSAR_ALLOW_HOSTS, comma-separated)",
+    "With --url: a host the run may reach but never attack, e.g. a staging identity provider; must be a verified domain or under one. Repeatable (or set PENSAR_ALLOW_HOSTS, comma-separated)",
     collect,
     []
   )
