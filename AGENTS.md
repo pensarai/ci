@@ -72,7 +72,7 @@ An upgrade is a reviewed change of its own, and every merged upgrade of a `depen
 **Adding a pinned version or download** that no built-in manager reads, put a `# renovate:` comment directly above it in a shape a preset manager matches, or Renovate never sees it, and keep the comment correct when you edit the lines under it:
 
 - A tool in a workflow: `# renovate: datasource=github-release-attachments depName=<owner>/<repo>`, then `<TOOL>_VERSION:` and, for a download, `<TOOL>_SHA256:` on the next line, so the version and hash move together. The version is the exact release tag, `v` included, and the URL uses it as is. Not `github-releases`, whose digest is a commit, not the file's SHA-256.
-- An action's `version:` input with no download: `# renovate: datasource=github-releases depName=<owner>/<repo>`, with `extractVersion=^v(?<version>.+)$` if the tag has a `v` the input does not.
+- An action's `version:` input with no download: `# renovate: datasource=github-releases depName=<owner>/<repo>`, with `extractVersion=^v(?<version>.+)$` if the tag has a `v` the input does not. Not when the action installs only the versions it bundles, as `zizmorcore/zizmor-action` does: a bump past its bundle fails CI. Set such an input to `latest` with no comment, so the action's SHA pin, which Renovate updates, decides the version.
 
 A pin that fits none of these gets a custom manager: in the shared preset if the shape could occur in any repository, in `.github/renovate.json5` if only this one has it. If no datasource can read it, it is bumped by hand: change the version and the checksum in one commit, take the hash from the vendor's published checksum where there is one, and confirm it by hashing the file yourself.
 
