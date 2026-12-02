@@ -22,6 +22,7 @@ The facts shared skills and agents read to work in this repo.
 - `scripts/`: the dependency pin check and the osv gate, each with a `node --test` file beside it.
 - `examples/`: CI workflows for users; shipped in the npm package, as is `README.md`.
 - `.github/workflows/`: `ci.yml` (the checks on every PR) and `release.yml`.
+- `.github/renovate.json5`: this repository's Renovate config (below).
 
 ## Releases
 
@@ -52,6 +53,30 @@ A tag such as `@v4` can be repointed by whoever controls the action's repository
 - **To change a version**, edit it (or `npm install <pkg>@<version>`), run `npm install`, and read the `package-lock.json` diff: it should show that package and what it pulled in, nothing else.
 - **Before adding a dependency**, check that a few lines of our own code would not do, that the package is maintained and widely used, and whether it runs an install script.
 - **Run tools from the lockfile**: after `npm ci`, `npx <tool>` runs the installed, pinned version of a package we depend on. If the package is not installed, `npx` downloads whatever version is current, so install first or name the version (`npx <tool>@<version>`). Do not `npx` a package that is not in `package-lock.json`.
+
+## Upgrades — Renovate
+
+The Renovate bot opens a PR for every pin it can update: `package.json` and `package-lock.json` (including `overrides`, and lockfile maintenance for transitive dependencies), action SHAs and their version comments, `node-version` inputs, and the tool versions and checksums under a `# renovate:` comment in `.github/workflows/`. Its config is in two places, each with the reason for every rule beside it:
+
+- **The shared preset, [`pensarai/renovate-config`](https://github.com/pensarai/renovate-config) (`default.json5`), is the policy for every Pensar repository**: the release-age wait, no auto-merge, exact pins and digests, security fixes, lockfile maintenance, the dependency dashboard, the shared groups, and the managers for `# renovate:` comments. **Change policy there, in a PR to that repository**: a change there changes upgrades in every repository as soon as it merges.
+- **[`.github/renovate.json5`](.github/renovate.json5) is this repository's own.** It extends the preset as `github>pensarai/renovate-config:default.json5` (the `:default.json5` suffix is required) and adds only what is specific to this repository. A rule another repository would need goes in the preset, not here.
+
+An upgrade is a reviewed change of its own, and every merged upgrade of a `dependencies` entry ships to users in the next release:
+
+- **Do not hand-bump a version inside a feature PR.** If a feature needs a newer release, land the upgrade first in its own PR (Renovate's, or a hand-written one held to the same release-age wait), then build on it.
+- **The release-age wait**: no branch or PR exists until a release is 7 days old, 14 for a major. Security fixes (`vulnerabilityAlerts`) skip the wait and open at once. Do not shorten or bypass the wait (`minimumReleaseAge`, `internalChecksFilter`, a package rule, or ticking a pending update on the dependency dashboard issue) without asking.
+- **Nothing auto-merges.** A human reviews and merges every bot PR, security fixes included. Do not set `automerge` or merge a bot PR yourself.
+- **Reviewing a bot PR**: read the release notes it links for breaking changes, and the `package-lock.json` diff (only the named packages and what they pull in). Check that CI, including `vulnerable-dependencies`, is green. A grouped PR is reviewed and merged whole; to hold one package back, say so on the PR or the dashboard rather than editing the bot's branch.
+- **Not managed by Renovate, changed by hand**: the `node-version` matrix in `ci.yml` and `engines` in `package.json`, which state the Node versions this package supports (the preset disables `engines`), and the workflows in `examples/`, which are documentation for users.
+
+**Adding a pinned version or download** that no built-in manager reads, put a `# renovate:` comment directly above it in a shape a preset manager matches, or Renovate never sees it, and keep the comment correct when you edit the lines under it:
+
+- A tool in a workflow: `# renovate: datasource=github-release-attachments depName=<owner>/<repo>`, then `<TOOL>_VERSION:` and, for a download, `<TOOL>_SHA256:` on the next line, so the version and hash move together. The version is the exact release tag, `v` included, and the URL uses it as is. Not `github-releases`, whose digest is a commit, not the file's SHA-256.
+- An action's `version:` input with no download: `# renovate: datasource=github-releases depName=<owner>/<repo>`, with `extractVersion=^v(?<version>.+)$` if the tag has a `v` the input does not.
+
+A pin that fits none of these gets a custom manager: in the shared preset if the shape could occur in any repository, in `.github/renovate.json5` if only this one has it. If no datasource can read it, it is bumped by hand: change the version and the checksum in one commit, take the hash from the vendor's published checksum where there is one, and confirm it by hashing the file yourself.
+
+After changing `.github/renovate.json5` or a `# renovate:` comment, run `renovate-config-validator --strict --no-global .github/renovate.json5` from the `renovate/renovate` image, and check that a lookup dry run (`RENOVATE_PLATFORM=local`, `RENOVATE_DRY_RUN=lookup`) finds the pin. The dry run reads the preset from its `main`; to try a preset branch, add `#<branch>` to the `extends` entry in a scratch copy, never in a commit.
 
 ## Vulnerable dependencies — the osv gate
 
