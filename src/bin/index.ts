@@ -8,6 +8,8 @@ program
   .description("Pensar CI - Security scanning for your CI/CD pipeline")
   .version(require("../../package.json").version);
 
+const collect = (value: string, previous: string[]) => [...previous, value];
+
 program
   .command("pentest")
   .description("Trigger a security pentest")
@@ -25,7 +27,23 @@ program
   )
   .option("--quick", "Run a quick pentest (highest-risk endpoints only, ~15 mins). Shorthand for --level priority")
   .option("--no-wait", "Don't wait for pentest to complete")
-  .option("-u, --url <url>", "Deploy preview URL to pentest against")
+  .option(
+    "-u, --url <url>",
+    "Preview or staging URL to pentest. The run only attacks this origin, never your applications' own domains. Repeat to add origins (or set PENSAR_TARGET_URL, comma-separated)",
+    collect,
+    []
+  )
+  .option(
+    "--allow-host <host>",
+    "With --url: a host the run may reach but never attack, e.g. a staging identity provider. Repeatable (or set PENSAR_ALLOW_HOSTS, comma-separated)",
+    collect,
+    []
+  )
+  .option(
+    "--ignore-allowlist",
+    "With --url: drop the workspace domain allowlist for this run (or set PENSAR_IGNORE_ALLOWLIST=true)"
+  )
+  .option("--dry-run", "Print the run's resolved network scope and exit without launching")
   .option("-e, --environment <env>", "Environment: dev, staging, or production")
   .option(
     "-c, --commit <sha>",
@@ -56,15 +74,6 @@ program
         process.exit(1);
       }
 
-      if (options.url) {
-        try {
-          new URL(options.url);
-        } catch {
-          console.error(`Invalid URL: "${options.url}"`);
-          process.exit(1);
-        }
-      }
-
       const scanLevel: "priority" | "full" = options.quick
         ? "priority"
         : (options.level as "priority" | "full");
@@ -80,7 +89,7 @@ program
         }
       }
 
-      const result = await CI.runScan({
+      const runParams = {
         projectId: options.project,
         repoId: options.repoId ? parseInt(options.repoId, 10) : undefined,
         branch: options.branch,
@@ -90,10 +99,20 @@ program
         errorSeverityThreshold: severityThreshold,
         commitSha: options.commit,
         baseSha: options.base,
-        targetUrl: options.url,
+        targetUrls: options.url,
+        allowHosts: options.allowHost,
+        ignoreAllowlist: options.ignoreAllowlist,
+
         testType,
         pullRequest: options.pullRequest,
-      });
+      };
+
+      if (options.dryRun) {
+        await CI.dryRunScan(runParams);
+        return;
+      }
+
+      const result = await CI.runScan(runParams);
 
       if (result.status === "completed") {
         // Check for issues at or above the severity threshold
