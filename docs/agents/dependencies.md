@@ -1,0 +1,49 @@
+# Dependencies
+
+**When this applies:** changing `package.json`, `package-lock.json`, `.npmrc`, `osv-scanner.toml` or `.github/renovate.json5` — adding, upgrading or removing a package, reviewing a Renovate PR, adding a pinned version or download anywhere, or a red `vulnerable-dependencies` check.
+
+## Dependencies — exact versions
+
+`package-lock.json` pins what CI installs. `package.json` pins what we ask for: every version is exact, so a version only changes when a diff says so. A range such as `^1.2.3` lets `npm install <pkg>`, `npm update` or a regenerated lockfile pull a release nobody chose, and a compromised release arrives the same way. `node scripts/check-dependency-pins.mjs` enforces this in CI.
+
+- **Versions are exact**: `"left-pad": "1.3.0"`, never `^`, `~`, `*`, `latest` or a tag. This covers `dependencies`, `devDependencies`, `optionalDependencies` and `overrides`. `npm install <pkg>` writes an exact version because `.npmrc` sets `save-exact=true`; do not remove that setting. If this repository gains npm workspaces, one workspace package depends on another by exact version too; npm has no `workspace:` protocol.
+- **`peerDependencies` stay ranges.** They describe what a consumer may bring, not what we install.
+- **This package is published.** Everyone who installs it gets its `dependencies` at exactly these versions, so keep them few, and ship a release when one of them needs a security fix.
+- **To change a version**, edit it (or `npm install <pkg>@<version>`), run `npm install`, and read the `package-lock.json` diff: it should show that package and what it pulled in, nothing else.
+- **Before adding a dependency**, check that a few lines of our own code would not do, that the package is maintained and widely used, and whether it runs an install script.
+- **Run tools from the lockfile**: after `npm ci`, `npx <tool>` runs the installed, pinned version of a package we depend on. If the package is not installed, `npx` downloads whatever version is current, so install first or name the version (`npx <tool>@<version>`). Do not `npx` a package that is not in `package-lock.json`.
+
+## Upgrades — Renovate
+
+The Renovate bot opens a PR for every pin it can update: `package.json` and `package-lock.json` (including `overrides`, and lockfile maintenance for transitive dependencies), action SHAs and their version comments, `node-version` inputs, and the tool versions and checksums under a `# renovate:` comment in `.github/workflows/`. Its config is in two places, each with the reason for every rule beside it:
+
+- **The shared preset, [`pensarai/renovate-config`](https://github.com/pensarai/renovate-config) (`default.json5`), is the policy for every Pensar repository**: the release-age wait, no auto-merge, exact pins and digests, security fixes, lockfile maintenance, the dependency dashboard, the shared groups, and the managers for `# renovate:` comments. **Change policy there, in a PR to that repository**: a change there changes upgrades in every repository as soon as it merges.
+- **[`.github/renovate.json5`](../../.github/renovate.json5) is this repository's own.** It extends the preset as `github>pensarai/renovate-config:default.json5` (the `:default.json5` suffix is required) and adds only what is specific to this repository. A rule another repository would need goes in the preset, not here.
+
+An upgrade is a reviewed change of its own, and every merged upgrade of a `dependencies` entry ships to users in the next release:
+
+- **Do not hand-bump a version inside a feature PR.** If a feature needs a newer release, land the upgrade first in its own PR (Renovate's, or a hand-written one held to the same release-age wait), then build on it.
+- **The release-age wait**: no branch or PR exists until a release is 7 days old, 14 for a major. Security fixes (`vulnerabilityAlerts`) skip the wait and open at once. Do not shorten or bypass the wait (`minimumReleaseAge`, `internalChecksFilter`, a package rule, or ticking a pending update on the dependency dashboard issue) without asking.
+- **Nothing auto-merges.** A human reviews and merges every bot PR, security fixes included. Do not set `automerge` or merge a bot PR yourself.
+- **Reviewing a bot PR**: read the release notes it links for breaking changes, and the `package-lock.json` diff (only the named packages and what they pull in). Check that CI, including `vulnerable-dependencies`, is green. A grouped PR is reviewed and merged whole; to hold one package back, say so on the PR or the dashboard rather than editing the bot's branch.
+- **Not managed by Renovate, changed by hand**: the `node-version` matrix in `ci.yml` and `engines` in `package.json`, which state the Node versions this package supports (the preset disables `engines`), and the workflows in `examples/`, which are documentation for users.
+
+**Adding a pinned version or download** that no built-in manager reads, put a `# renovate:` comment directly above it in a shape a preset manager matches, or Renovate never sees it, and keep the comment correct when you edit the lines under it:
+
+- A tool in a workflow: `# renovate: datasource=github-release-attachments depName=<owner>/<repo>`, then `<TOOL>_VERSION:` and, for a download, `<TOOL>_SHA256:` on the next line, so the version and hash move together. The version is the exact release tag, `v` included, and the URL uses it as is. Not `github-releases`, whose digest is a commit, not the file's SHA-256.
+- An action's `version:` input with no download: `# renovate: datasource=github-releases depName=<owner>/<repo>`, with `extractVersion=^v(?<version>.+)$` if the tag has a `v` the input does not.
+- **No comment on a version an action pins for you.** `zizmor-action` installs only the zizmor versions its commit bundles a hash lock for, so its `version:` is `latest`, which resolves to that bundled lock, and zizmor moves with the action SHA. A `# renovate:` comment there would propose a zizmor release the pinned action cannot install.
+
+A pin that fits none of these gets a custom manager: in the shared preset if the shape could occur in any repository, in `.github/renovate.json5` if only this one has it. If no datasource can read it, it is bumped by hand: change the version and the checksum in one commit, take the hash from the vendor's published checksum where there is one, and confirm it by hashing the file yourself.
+
+After changing `.github/renovate.json5` or a `# renovate:` comment, run `renovate-config-validator --strict --no-global .github/renovate.json5` from the `renovate/renovate` image, and check that a lookup dry run (`RENOVATE_PLATFORM=local`, `RENOVATE_DRY_RUN=lookup`) finds the pin. The dry run reads the preset from its `main`; to try a preset branch, add `#<branch>` to the `extends` entry in a scratch copy, never in a commit.
+
+## Vulnerable dependencies — the osv gate
+
+The `vulnerable-dependencies` CI job runs `scripts/osv-gate.mjs` on every PR. It scans `package-lock.json` and the merge base's copy together in one offline `osv-scanner` run, so both use the same exceptions and advisory database, and fails when the PR introduces a critical or high advisory (CVSS 7.0 and up) or any malware advisory, dev dependencies included. Dependabot alerts after a vulnerable version has merged; this gate checks every locked package, transitive ones included, before the PR can merge. Run it locally with `npm run check:osv-gate` (needs `osv-scanner` on your `PATH`).
+
+- **Introduced means new to that package.** An advisory already on that package version at the base does not block, and neither does an affected version that replaces one the PR removed, so upgrading to a less vulnerable version passes. Adding a second affected version beside one already there blocks. Advisories already in the lockfile and the licenses of added packages appear in the job summary only. An introduced advisory with no score is a warning, unless it is malware, which always blocks.
+- **The gate checks that `osv-scanner` read every package.** It reads the lockfile itself and fails when a registry package in the PR's copy is missing from the scanner's result, because a package the scanner never read is never checked for advisories. It counts each name and version once, and does not count workspace, link, file or Git entries, or Bun tarballs. A package that osv-scanner reports a `[[PackageOverrides]]` entry with `ignore = true` left out is excepted, so the scanner's own matching decides (a `group` filter matches nothing in a `bun.lock`, which has no dependency groups). A shortfall in the merge base's copy is a warning in the job summary only. A lockfile entry the gate cannot read also fails it: regenerate the lockfile with npm instead of editing it by hand.
+- **A new lockfile is gated by adding it to the job.** Pass it with another `--lockfile` in `.github/workflows/ci.yml` and `package.json`. A lockfile the PR adds has no base, so every advisory in it counts as introduced.
+- **Fix the dependency first**: upgrade, choose another package, or pin a patched transitive in `overrides`. A blocking advisory with no fixed version still blocks.
+- **An exception is an `[[IgnoredVulns]]` entry in `osv-scanner.toml`** with the advisory `id` and a `reason` that says why it is safe here (not reachable, dev-only path, no fix and accepted). The gate fails on an entry without a reason, and on a `[[PackageOverrides]]` entry that sets `ignore` or `vulnerability.ignore` without one. `ignoreUntil` is optional. Write the file as those two tables with one-line `key = value` entries: the gate rejects top-level keys, inline tables, other tables, multi-line values and a key set twice in one entry (in any case) rather than guess what `osv-scanner` makes of them. Never add one just to get the check green; it is reviewed like any other change.
