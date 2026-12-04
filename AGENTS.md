@@ -12,7 +12,7 @@ The facts shared skills and agents read to work in this repo.
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Trunk      | `main`, the default branch                                                                                                                                                                                                                                                       |
 | Bootstrap  | `npm ci` (Node 18 or later)                                                                                                                                                                                                                                                      |
-| Validation | As in CI: `npm run build`, `npm run check`, `npm run check:dependency-pins`, `node --test scripts/*.test.mjs`, `node dist/bin/index.js --help`; also `zizmor --pedantic .` and, after `git fetch`, `npm run check:osv-gate` ([the osv gate](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate)) |
+| Validation | As in CI: `npm run build`, `npm run check`, `npm run check:dependency-pins`, `node --test scripts/check-dependency-pins.test.mjs`, `bun test scripts/osv-gate.test.ts scripts/security-findings.test.ts`, `npm run check:osv-config`, `node dist/bin/index.js --help`; also `zizmor --pedantic .` and, after `git fetch`, `npm run check:osv-gate`. The osv gate and the daily scan's scripts are console's TypeScript copies and need Bun 1.4.5 (the version CI pins); the rest of the repo uses npm and Node ([the osv gate](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate)) |
 | Format     | None: the repo has no formatter or format check                                                                                                                                                                                                                                  |
 | Issues     | GitHub issues in `pensarai/ci`                                                                                                                                                                                                                                                   |
 
@@ -26,6 +26,7 @@ The rules that keep getting re-decided, and where the detail lives. Read the lin
 | **Dependencies are declared at an exact version**; `check:dependency-pins` enforces it                                     | [Dependencies](docs/agents/dependencies.md#dependencies--exact-versions)                     |
 | **Upgrades come from Renovate**: no hand bumps in feature PRs, no bypassing the 7/14-day wait, a human merges every bot PR | [Upgrades — Renovate](docs/agents/dependencies.md#upgrades--renovate)                        |
 | **No PR adds a critical, high or malware advisory**; exceptions need a reason                                              | [Vulnerable dependencies](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate) |
+| **An advisory in merged code fails the daily scan's run**; this repo is public, so findings never go in issues, PRs or logs | [Daily scan](docs/agents/dependencies.md#advisories-in-what-is-already-merged--the-daily-scan) |
 
 ## Topic files
 
@@ -49,9 +50,9 @@ Rules that apply to one area or one kind of change live in `docs/agents/<topic>.
 
 - `src/bin/index.ts`: the `pensar` CLI (commander). `src/lib/ci.ts`: the Pensar API client it calls. `src/lib/gitlab.ts`: maps GitLab CI variables to that client.
 - `src/test/baseSha.ts`: what `npm run check` runs, against the built `dist/`, so build first.
-- `scripts/`: the dependency pin check and the osv gate, each with a `node --test` file beside it.
+- `scripts/`: the dependency pin check (`.mjs`, with a `node --test` file), and console's copies of the osv gate (`osv-gate.ts`) and the daily scan's report (`security-findings.ts`), each with a `bun test` file beside it.
 - `examples/`: CI workflows for users; shipped in the npm package, as is `README.md`.
-- `.github/workflows/`: `ci.yml` (the checks on every PR) and `release.yml`.
+- `.github/workflows/`: `ci.yml` (the checks on every PR), `release.yml`, and the daily security scan: `security-daily.yml`, which calls `security-scan.yml` and `security-report.yml`.
 - `.github/renovate.json5`: this repository's Renovate config ([`dependencies.md`](docs/agents/dependencies.md#upgrades--renovate)).
 - `docs/agents/`: the topic files above.
 
