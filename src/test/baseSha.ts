@@ -14,7 +14,10 @@ writeFileSync(preload, `
 global.fetch = async (url, init) => {
   if (!url.endsWith('/ci/dispatch')) throw new Error('Unexpected URL');
   process.stdout.write('DISPATCH:' + init.body + '\\n');
-  return new Response(JSON.stringify({scanId:'test-scan', label:'TEST-1', status:'queued'}), {status:200});
+  const body = JSON.parse(init.body);
+  const scope = {targets:['pr-12.preview.acme.example'], auxiliaryHosts:['tenant.auth0.example'], excludedHosts:['app.acme.example'], warnings:['allowlist warning']};
+  if (body.dryRun) return new Response(JSON.stringify({dryRun:true, scope}), {status:200});
+  return new Response(JSON.stringify({scanId:'test-scan', label:'TEST-1', status:'queued', ...(body.targetUrl ? {scope} : {})}), {status:200});
 };
 `);
 
@@ -103,6 +106,48 @@ async function check() {
     );
     // Without a pull request the body stays what older Consoles accept.
     assert.ok(!("errorSeverityThreshold" in request(["--severity", "high"])));
+
+    // --url hard-scopes the run; scope options travel only when used.
+    const preview = "https://pr-12.preview.acme.example";
+    const api = "https://api.pr-12.preview.acme.example";
+    const single = request(["--url", preview]);
+    assert.equal(single.targetUrl, preview);
+    assert.ok(!("targetScope" in single));
+    assert.ok(!("dryRun" in single));
+    assert.deepEqual(
+      request(["--url", preview, "--url", api, "--allow-host", "idp.acme.example", "--ignore-allowlist"]).targetScope,
+      { additionalTargetUrls: [api], additionalHosts: ["idp.acme.example"], includeAllowlist: false }
+    );
+    const fromEnv = request([], {
+      PENSAR_TARGET_URL: `${preview}, ${api}`,
+      PENSAR_ALLOW_HOSTS: "idp.acme.example,sso.acme.example",
+      PENSAR_IGNORE_ALLOWLIST: "true",
+    });
+    assert.equal(fromEnv.targetUrl, preview);
+    assert.deepEqual(fromEnv.targetScope, {
+      additionalTargetUrls: [api],
+      additionalHosts: ["idp.acme.example", "sso.acme.example"],
+      includeAllowlist: false,
+    });
+    const launched = cli(["--url", preview]);
+    assert.equal(launched.status, 0, launched.stderr);
+    assert.match(launched.stdout, /Excluded:\s+app\.acme\.example/);
+    assert.match(launched.stderr, /Warning: allowlist warning/);
+    const dry = cli(["--url", preview, "--dry-run"]);
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, /"dryRun":true/);
+    assert.match(dry.stdout, /Targets:\s+pr-12\.preview\.acme\.example/);
+    assert.ok(!dry.stdout.includes("dispatched"));
+    for (const [args, error] of [
+      [["--allow-host", "idp.acme.example"], /require --url/],
+      [["--ignore-allowlist"], /require --url/],
+      [["--url", "ftp://pr-12.preview.acme.example"], /Invalid URL/],
+    ] as [string[], RegExp][]) {
+      const result = cli(args);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, error);
+      assert.ok(!result.stdout.includes("DISPATCH:"), "invalid scope options must not reach the network");
+    }
 
     await assert.rejects(dispatchScan({ apiKey: "test", repoId: 123, baseSha: base }), /commitSha.*required/);
     await assert.rejects(dispatchScan({ apiKey: "test", repoId: 123, baseSha: "bad", commitSha: head }), /baseSha.*full 40-character commit SHA/);
