@@ -17,8 +17,8 @@
 #   release-age-wait: the fix is released but younger than our release-age wait
 #                    (7 days, 14 for a major). The reason says "fixed in
 #                    <package> <version>" and "clears the wait on YYYY-MM-DD".
-#                    The check fails after that date, so remove the entry when the
-#                    upgrade lands.
+#                    The config check and the daily scan fail after that
+#                    date, so remove the entry when the upgrade lands.
 #
 # `ignoreUntil` is optional. A [[PackageOverrides]] entry that sets `ignore` or
 # `vulnerability.ignore` hides findings too, and needs a categorized `reason`
