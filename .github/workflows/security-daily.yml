@@ -1,0 +1,59 @@
+# Daily security scan
+# ===================
+# Finds a new advisory against something already merged:
+#
+#   security-scan.yml  every gated lockfile (osv-scanner) and every workflow
+#                      (zizmor online audits) on the trunk
+#
+# The run is the record; nothing is posted anywhere. It fails when a finding
+# no exception accepts, or a scan that did not complete, is found, with the
+# reason in the failing step. Nothing here blocks a PR or a release. No
+# secrets beyond the run's GITHUB_TOKEN.
+#
+# This repository is public, so its Actions logs, summaries and artifacts are
+# too: both calls set `redact: true`, the run shows only pass or fail and
+# counts, and no findings artifact is kept. The detail comes from running the
+# scan locally (`GH_TOKEN=$(gh auth token) bun scripts/security-findings.ts
+# --local`). Console's copy of this workflow also scans images; this
+# repository has none. Rules: docs/agents/dependencies.md.
+
+name: Daily security scan
+
+on:
+  schedule:
+    # 9am Eastern in winter (EST), 10am in summer (EDT): GitHub cron is UTC and
+    # ignores DST. A finding then arrives with the working day ahead.
+    - cron: '0 14 * * *'
+  workflow_dispatch:
+
+# One scan at a time. A run queued behind another scans the same trunk, so
+# dropping all but the newest pending run loses nothing.
+concurrency:
+  group: security-daily
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  security-scan:
+    uses: $/.github/workflows/security-scan.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ github.sha }}
+      redact: true
+
+  # Runs whatever the scans concluded, so a scan that failed or never ran is
+  # reported as well as one that found something. Fails when either is.
+  report:
+    needs: [security-scan]
+    if: always()
+    uses: $/.github/workflows/security-report.yml
+    permissions:
+      contents: read
+      actions: read # reads this run's jobs, to judge each scan by its latest attempt
+    with:
+      source: daily
+      redact: true
+      ref: ${{ github.sha }}
+      scan-result: ${{ needs.security-scan.result }}

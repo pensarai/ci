@@ -74,13 +74,20 @@ jobs:
           version: latest
           # Pedantic reports an image pinned to a tag instead of a digest.
           persona: pedantic
+          # Offline only, so a new advisory on a pinned action does not turn
+          # every PR red. The online audits run in the daily scan
+          # (security-scan.yml), whose run fails on a finding.
+          online-audits: false
           advanced-security: false
           annotations: true
 
   # Fails a PR that introduces a critical, high or malware advisory in the
   # lockfile, or whose lockfile holds a package osv-scanner did not read.
   # osv-scanner runs offline: the advisory database is downloaded fresh, and
-  # the dependency list never leaves the runner. See scripts/osv-gate.mjs.
+  # the dependency list never leaves the runner. See scripts/osv-gate.ts,
+  # console's copy, run with Bun as there; this repository otherwise uses npm.
+  # The repository is public, so `--redact` names only the advisories the PR
+  # introduces and counts those already in the lockfile.
   vulnerable-dependencies:
     name: vulnerable-dependencies
     if: github.event_name == 'pull_request'
@@ -95,8 +102,16 @@ jobs:
           persist-credentials: false
           # The gate scans the lockfile at the merge base too.
           fetch-depth: 0
-      - name: Test the gate
-        run: node --test scripts/osv-gate.test.mjs
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Test the gate and the daily scan's report
+        run: bun test scripts/osv-gate.test.ts scripts/security-findings.test.ts
+      # Every accepted finding starts with its category, and a release-age-wait
+      # entry fails after its date (docs/agents/dependencies.md).
+      - name: OSV exceptions
+        run: bun --bun scripts/osv-gate.ts --check-config
       # Pinned release, checked against the SHA-256 in its published
       # osv-scanner_SHA256SUMS before it runs.
       - name: Install osv-scanner
@@ -117,4 +132,4 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY: ${{ runner.temp }}/osv-db
-        run: node scripts/osv-gate.mjs --base "$BASE_SHA" --lockfile package-lock.json
+        run: bun --bun scripts/osv-gate.ts --base "$BASE_SHA" --redact
