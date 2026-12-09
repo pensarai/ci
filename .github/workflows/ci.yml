@@ -107,7 +107,7 @@ jobs:
         with:
           bun-version: 1.4.5
       - name: Test the gate and the daily scan's report
-        run: bun test scripts/osv-gate.test.ts scripts/security-findings.test.ts
+        run: bun test scripts/osv.test.ts scripts/osv-gate.test.ts scripts/security-findings.test.ts
       # Every accepted finding starts with its category, and a release-age-wait
       # entry fails after its date (docs/agents/dependencies.md).
       - name: OSV exceptions
