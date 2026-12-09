@@ -6,5 +6,8 @@
 // docs/agents/dependencies.md, "Upgrades — Renovate".
 {
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
-  extends: ['github>pensarai/renovate-config:default.json5'],
+  extends: [
+    'github>pensarai/renovate-config:default.json5',
+    'github>pensarai/renovate-config:public.json5',
+  ],
 }
