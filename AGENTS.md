@@ -15,6 +15,7 @@ The facts shared skills and agents read to work in this repo.
 | Validation | As in CI: `npm run build`, `npm run check`, `npm run check:dependency-pins`, `node --test scripts/check-dependency-pins.test.mjs`, `bun test scripts/osv.test.ts scripts/osv-gate.test.ts scripts/security-findings.test.ts`, `npm run check:osv-config`, `node dist/bin/index.js --help`; also `zizmor --pedantic .` and, after `git fetch`, `npm run check:osv-gate`. The osv gate and the daily scan's scripts are console's TypeScript copies and need Bun 1.4.5 (the version CI pins); the rest of the repo uses npm and Node ([the osv gate](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate)) |
 | Format     | None: the repo has no formatter or format check                                                                                                                                                                                                                                  |
 | Issues     | GitHub issues in `pensarai/ci`                                                                                                                                                                                                                                                   |
+| Review     | [`REVIEW.md`](REVIEW.md): what reviewers and review agents check and how they report it                                                                                                                                                                                          |
 
 ## Non-negotiables
 
@@ -45,6 +46,10 @@ Rules that apply to one area or one kind of change live in `docs/agents/<topic>.
 | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | `.github/`                                                                                                                               | [`github-actions.md`](docs/agents/github-actions.md) |
 | `package.json`, `package-lock.json`, `.npmrc`, `osv-scanner.toml`, `.github/renovate.json5`, a `# renovate:` comment or a pinned download | [`dependencies.md`](docs/agents/dependencies.md)     |
+
+## Review guidelines
+
+When you review a pull request in this repo, or are asked to, follow [`REVIEW.md`](REVIEW.md): what to report, the P1–P3 severities, how to review code behind a feature flag, and the comment format. It applies to every reviewer, Codex included.
 
 ## Layout
 
