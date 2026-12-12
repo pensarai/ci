@@ -87,6 +87,36 @@ export function parsePullRequest(value: string): string | number {
   );
 }
 
+function isHttpUrl(value: string): boolean {
+  try {
+    return ["http:", "https:"].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+}
+
+function listEnvVar(name: string): string[] {
+  return (process.env[name] ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+/** Preview origins to test, from PENSAR_TARGET_URL (comma-separated). */
+export function getTargetUrlsEnvVar(): string[] {
+  return listEnvVar("PENSAR_TARGET_URL");
+}
+
+/** Hosts a preview run may reach but not attack, from PENSAR_ALLOW_HOSTS (comma-separated). */
+export function getAllowHostsEnvVar(): string[] {
+  return listEnvVar("PENSAR_ALLOW_HOSTS");
+}
+
+export function getIgnoreAllowlistEnvVar(): boolean {
+  const value = process.env.PENSAR_IGNORE_ALLOWLIST?.toLowerCase();
+  return value === "true" || value === "1";
+}
+
 export function getErrorSeverityThresholdEnvVar(): SeverityLevel {
   const value = process.env.PENSAR_ERROR_SEVERITY_THRESHOLD;
   if (!value) return 'critical'; // Default to critical
@@ -117,11 +147,27 @@ export function getApiUrl(environment: Environment): string {
 }
 
 // API Response schemas
+const TargetScopeSummaryObject = z.object({
+  targets: z.array(z.string()),
+  auxiliaryHosts: z.array(z.string()),
+  excludedHosts: z.array(z.string()),
+  warnings: z.array(z.string()),
+});
+
+/** The network scope the Console resolved for a run. */
+export type TargetScopeSummary = z.infer<typeof TargetScopeSummaryObject>;
+
 const DispatchScanResponseObject = z.object({
   scanId: z.string(),
   label: z.string(),
   status: z.string(),
   error: z.string().optional(),
+  scope: TargetScopeSummaryObject.optional(),
+});
+
+const DryRunResponseObject = z.object({
+  dryRun: z.literal(true),
+  scope: TargetScopeSummaryObject,
 });
 
 const IssueCountsBySeverityObject = z.object({
@@ -185,15 +231,37 @@ export interface DispatchScanParams {
   environment?: Environment;
   commitSha?: string;
   baseSha?: string;
+  /** The preview origin; the run attacks only this and `additionalTargetUrls`. */
   targetUrl?: string;
+  additionalTargetUrls?: string[];
+  /** With `targetUrl`: hosts the run may reach but never attack. */
+  allowHosts?: string[];
+  /** With `targetUrl`: drop the workspace domain allowlist for this run. */
+  ignoreAllowlist?: boolean;
   testType?: TestType;
   pullRequest?: string | number;
   errorSeverityThreshold?: SeverityLevel;
 }
 
-export async function dispatchScan(
-  params: DispatchScanParams
-): Promise<{ scanId: string; label: string }> {
+function targetScope(params: DispatchScanParams) {
+  const scope = {
+    ...(params.additionalTargetUrls?.length && {
+      additionalTargetUrls: params.additionalTargetUrls,
+    }),
+    ...(params.allowHosts?.length && { additionalHosts: params.allowHosts }),
+    ...(params.ignoreAllowlist && { includeAllowlist: false }),
+  };
+  if (Object.keys(scope).length === 0) return undefined;
+  if (!params.targetUrl) {
+    throw new Error("--allow-host and --ignore-allowlist require --url");
+  }
+  return scope;
+}
+
+async function postDispatch(
+  params: DispatchScanParams,
+  dryRun: boolean
+): Promise<unknown> {
   if (!params.projectId && !params.repoId) {
     throw new Error(
       "Either projectId or repoId must be provided. Set PENSAR_PROJECT_ID or run in a GitHub Actions environment (GITHUB_REPOSITORY_ID)."
@@ -210,6 +278,7 @@ export async function dispatchScan(
     }
   }
 
+  const scope = targetScope(params);
   const apiUrl = getApiUrl(params.environment ?? null);
 
   const resp = await fetch(`${apiUrl}/ci/dispatch`, {
@@ -231,6 +300,9 @@ export async function dispatchScan(
       }),
       ...(params.testType && { testType: params.testType }),
       ...(params.targetUrl && { targetUrl: params.targetUrl }),
+      // Sent only when used: older Consoles reject unknown dispatch fields.
+      ...(scope && { targetScope: scope }),
+      ...(dryRun && { dryRun: true }),
       // The threshold lets the pull request's GitHub check reach the same
       // verdict as this CLI's exit code. It travels only with a pull request:
       // Consoles without pull-request reviews reject unknown dispatch fields.
@@ -252,8 +324,38 @@ export async function dispatchScan(
     );
   }
 
-  const result = DispatchScanResponseObject.parse(json);
-  return { scanId: result.scanId, label: result.label };
+  return json;
+}
+
+export async function dispatchScan(
+  params: DispatchScanParams
+): Promise<{ scanId: string; label: string; scope?: TargetScopeSummary }> {
+  const result = DispatchScanResponseObject.parse(
+    await postDispatch(params, false)
+  );
+  return {
+    scanId: result.scanId,
+    label: result.label,
+    ...(result.scope && { scope: result.scope }),
+  };
+}
+
+/** Validate a dispatch and return its resolved scope without launching it. */
+export async function resolveScanScope(
+  params: DispatchScanParams
+): Promise<TargetScopeSummary> {
+  return DryRunResponseObject.parse(await postDispatch(params, true)).scope;
+}
+
+export function printScope(scope: TargetScopeSummary): void {
+  const list = (hosts: string[]) => hosts.join(", ") || "(none)";
+  console.log("Network scope:");
+  console.log(`  Targets:   ${list(scope.targets)}`);
+  console.log(
+    `  Reachable: ${list(scope.auxiliaryHosts)} (plus credential login hosts; never attacked)`
+  );
+  console.log(`  Excluded:  ${list(scope.excludedHosts)}`);
+  for (const warning of scope.warnings) console.warn(`Warning: ${warning}`);
 }
 
 export interface GetScanStatusParams {
@@ -372,17 +474,22 @@ export interface RunScanParams {
   errorSeverityThreshold?: SeverityLevel;
   commitSha?: string;
   baseSha?: string;
-  targetUrl?: string;
+  /** Preview origins; the first is `targetUrl`, the rest are added targets. */
+  targetUrls?: string[];
+  allowHosts?: string[];
+  ignoreAllowlist?: boolean;
   testType?: TestType;
   pullRequest?: string;
 }
 
-export async function runScan(params: RunScanParams = {}): Promise<ScanStatus> {
+function resolveRunDispatch(params: RunScanParams): {
+  dispatch: DispatchScanParams;
+  identifier: string;
+} {
   const apiKey = params.apiKey ?? getApiKeyEnvVar();
   const projectId = params.projectId ?? getProjectIdEnvVar();
   const repoId = params.repoId ?? getRepoIdEnvVar();
   const environment = params.environment ?? getEnvironmentEnvVar();
-  const wait = params.wait ?? true;
   const commitSha = params.commitSha ?? getCommitShaEnvVar();
   const baseSha = params.baseSha ?? process.env.PENSAR_BASE_SHA;
   const testType =
@@ -397,10 +504,20 @@ export async function runScan(params: RunScanParams = {}): Promise<ScanStatus> {
     );
   }
 
-  const identifier = projectId ? `project ${projectId}` : `repo ${repoId}`;
-  console.log(`Dispatching pentest for ${identifier}...`);
+  const targetUrls = params.targetUrls?.length
+    ? params.targetUrls
+    : getTargetUrlsEnvVar();
+  for (const url of targetUrls) {
+    if (!isHttpUrl(url)) {
+      throw new Error(`Invalid URL: "${url}" (expected an http(s) URL)`);
+    }
+  }
+  const allowHosts = params.allowHosts?.length
+    ? params.allowHosts
+    : getAllowHostsEnvVar();
 
-  const { scanId, label } = await dispatchScan({
+  const identifier = projectId ? `project ${projectId}` : `repo ${repoId}`;
+  const dispatch: DispatchScanParams = {
     apiKey,
     projectId,
     repoId,
@@ -409,14 +526,41 @@ export async function runScan(params: RunScanParams = {}): Promise<ScanStatus> {
     environment,
     commitSha,
     baseSha,
-    targetUrl: params.targetUrl,
+    targetUrl: targetUrls[0],
+    additionalTargetUrls: targetUrls.slice(1),
+    allowHosts,
+    ignoreAllowlist: params.ignoreAllowlist || getIgnoreAllowlistEnvVar(),
     testType,
     pullRequest,
     errorSeverityThreshold:
       params.errorSeverityThreshold ?? getErrorSeverityThresholdEnvVar(),
-  });
+  };
+
+  return { dispatch, identifier };
+}
+
+/** Resolve and print a run's network scope without launching it (CLI `--dry-run`). */
+export async function dryRunScan(
+  params: RunScanParams = {}
+): Promise<TargetScopeSummary> {
+  const { dispatch, identifier } = resolveRunDispatch(params);
+  console.log(`Resolving pentest scope for ${identifier} (dry run)...`);
+  const scope = await resolveScanScope(dispatch);
+  printScope(scope);
+  return scope;
+}
+
+export async function runScan(params: RunScanParams = {}): Promise<ScanStatus> {
+  const { dispatch, identifier } = resolveRunDispatch(params);
+  const { apiKey, environment } = dispatch;
+  const wait = params.wait ?? true;
+
+  console.log(`Dispatching pentest for ${identifier}...`);
+
+  const { scanId, label, scope } = await dispatchScan(dispatch);
 
   console.log(`Pentest ${label} dispatched (ID: ${scanId})`);
+  if (scope) printScope(scope);
 
   if (!wait) {
     return {
