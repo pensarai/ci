@@ -317,9 +317,9 @@ export interface PollScanStatusParams {
 function renderProgressBar(
   label: string,
   completed: number,
-  total: number,
-  barWidth = 30
+  total: number
 ): void {
+  const barWidth = 30;
   const ratio = total > 0 ? completed / total : 0;
   const percent = Math.round(ratio * 100);
   const filled = Math.round(ratio * barWidth);
