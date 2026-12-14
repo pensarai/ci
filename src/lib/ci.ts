@@ -124,6 +124,23 @@ const DispatchScanResponseObject = z.object({
   error: z.string().optional(),
 });
 
+// Console answers 202 with no scan when the workspace's continuous pentest
+// buffer holds the commit back (too few commits since the last pentest, or
+// the same commit). Nothing ran, so this is not a failure.
+const BufferedScanResponseObject = z.object({
+  status: z.literal("buffered"),
+  reason: z.string(),
+  message: z.string(),
+  commitsSinceLastScan: z.number().optional(),
+  threshold: z.number().optional(),
+});
+
+export type BufferedScan = z.infer<typeof BufferedScanResponseObject>;
+
+export type DispatchScanResult =
+  | { status: "dispatched"; scanId: string; label: string }
+  | BufferedScan;
+
 const IssueCountsBySeverityObject = z.object({
   critical: z.number().default(0),
   high: z.number().default(0),
@@ -193,7 +210,7 @@ export interface DispatchScanParams {
 
 export async function dispatchScan(
   params: DispatchScanParams
-): Promise<{ scanId: string; label: string }> {
+): Promise<DispatchScanResult> {
   if (!params.projectId && !params.repoId) {
     throw new Error(
       "Either projectId or repoId must be provided. Set PENSAR_PROJECT_ID or run in a GitHub Actions environment (GITHUB_REPOSITORY_ID)."
@@ -252,8 +269,12 @@ export async function dispatchScan(
     );
   }
 
+  if (resp.status === 202) {
+    return BufferedScanResponseObject.parse(json);
+  }
+
   const result = DispatchScanResponseObject.parse(json);
-  return { scanId: result.scanId, label: result.label };
+  return { status: "dispatched", scanId: result.scanId, label: result.label };
 }
 
 export interface GetScanStatusParams {
@@ -377,7 +398,9 @@ export interface RunScanParams {
   pullRequest?: string;
 }
 
-export async function runScan(params: RunScanParams = {}): Promise<ScanStatus> {
+export async function runScan(
+  params: RunScanParams = {}
+): Promise<ScanStatus | BufferedScan> {
   const apiKey = params.apiKey ?? getApiKeyEnvVar();
   const projectId = params.projectId ?? getProjectIdEnvVar();
   const repoId = params.repoId ?? getRepoIdEnvVar();
@@ -400,7 +423,7 @@ export async function runScan(params: RunScanParams = {}): Promise<ScanStatus> {
   const identifier = projectId ? `project ${projectId}` : `repo ${repoId}`;
   console.log(`Dispatching pentest for ${identifier}...`);
 
-  const { scanId, label } = await dispatchScan({
+  const dispatched = await dispatchScan({
     apiKey,
     projectId,
     repoId,
@@ -416,6 +439,12 @@ export async function runScan(params: RunScanParams = {}): Promise<ScanStatus> {
       params.errorSeverityThreshold ?? getErrorSeverityThresholdEnvVar(),
   });
 
+  if (dispatched.status === "buffered") {
+    console.log(`Pentest skipped: ${dispatched.message}`);
+    return dispatched;
+  }
+
+  const { scanId, label } = dispatched;
   console.log(`Pentest ${label} dispatched (ID: ${scanId})`);
 
   if (!wait) {

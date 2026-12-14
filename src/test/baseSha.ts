@@ -14,12 +14,16 @@ writeFileSync(preload, `
 global.fetch = async (url, init) => {
   if (!url.endsWith('/ci/dispatch')) throw new Error('Unexpected URL');
   process.stdout.write('DISPATCH:' + init.body + '\\n');
+  if (process.env.TEST_DISPATCH_BUFFERED) {
+    return new Response(JSON.stringify({status:'buffered', reason:'below_threshold', commitsSinceLastScan:1, threshold:5, message:'Scan skipped: commit threshold not yet reached'}), {status:202});
+  }
   return new Response(JSON.stringify({scanId:'test-scan', label:'TEST-1', status:'queued'}), {status:200});
 };
 `);
 
-function cli(args: string[], env: Record<string, string> = {}) {
-  return spawnSync(process.execPath, ["--require", preload, resolve("dist/bin/index.js"), "pentest", "--no-wait", ...args], {
+function cli(args: string[], env: Record<string, string> = {}, wait = false) {
+  const waitArgs = wait ? [] : ["--no-wait"];
+  return spawnSync(process.execPath, ["--require", preload, resolve("dist/bin/index.js"), "pentest", ...waitArgs, ...args], {
     cwd: directory,
     env: { PATH: process.env.PATH, PENSAR_API_KEY: "test-key", GITHUB_REPOSITORY_ID: "123", ...env },
     encoding: "utf8",
@@ -106,6 +110,14 @@ async function check() {
 
     await assert.rejects(dispatchScan({ apiKey: "test", repoId: 123, baseSha: base }), /commitSha.*required/);
     await assert.rejects(dispatchScan({ apiKey: "test", repoId: 123, baseSha: "bad", commitSha: head }), /baseSha.*full 40-character commit SHA/);
+    // A pentest the workspace's buffer holds back is skipped, not failed,
+    // and there is no scan to wait for.
+    for (const wait of [false, true]) {
+      const buffered = cli([], { TEST_DISPATCH_BUFFERED: "1" }, wait);
+      assert.equal(buffered.status, 0, buffered.stderr);
+      assert.match(buffered.stdout, /Pentest skipped: Scan skipped: commit threshold not yet reached/);
+      assert.ok(!buffered.stdout.includes("dispatched"), buffered.stdout);
+    }
     console.log("Explicit commit range checks passed");
   } finally {
     rmSync(directory, { recursive: true, force: true });
