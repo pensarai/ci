@@ -117,6 +117,7 @@ jobs:
             exit 0
           fi
           prerelease=false
-          case "$VERSION" in *-*) prerelease=true ;; esac
+          latest=true
+          case "$VERSION" in *-*) prerelease=true; latest=false ;; esac
           gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
-            --notes-file release_notes.md --prerelease="$prerelease" --latest=$([ "$prerelease" = true ] && echo false || echo true)
+            --notes-file release_notes.md --prerelease="$prerelease" --latest="$latest"

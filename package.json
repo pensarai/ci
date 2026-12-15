@@ -13,7 +13,8 @@
     "start": "ts-node src/bin/index.ts",
     "check:dependency-pins": "node scripts/check-dependency-pins.mjs",
     "check:osv-gate": "bun --bun scripts/osv-gate.ts",
-    "check:osv-config": "bun --bun scripts/osv-gate.ts --check-config"
+    "check:osv-config": "bun --bun scripts/osv-gate.ts --check-config",
+    "check:workflows": "node scripts/check-workflows.mjs"
   },
   "keywords": [
     "security",

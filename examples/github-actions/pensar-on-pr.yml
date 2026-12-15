@@ -28,4 +28,6 @@ jobs:
         env:
           PENSAR_API_KEY: ${{ secrets.PENSAR_API_KEY }}
           PENSAR_PROJECT_ID: ${{ secrets.PENSAR_PROJECT_ID }}
-        run: pensar pentest --branch ${{ github.head_ref }}
+          # Through env, not inline: a branch name is attacker-controlled text.
+          BRANCH: ${{ github.head_ref }}
+        run: pensar pentest --branch "$BRANCH"
