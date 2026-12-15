@@ -96,7 +96,7 @@ program
       });
 
       if (result.status === "completed" || result.status === "incomplete") {
-        if (result.status === "incomplete") {
+        if (result.status === "incomplete" || result.failureCode) {
           const reason = [result.failureCode, result.errorMessage]
             .filter(Boolean)
             .join(": ");
