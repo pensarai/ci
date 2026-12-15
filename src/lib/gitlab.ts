@@ -67,7 +67,15 @@ export async function runScan(): Promise<void> {
       testType,
     });
 
-    if (result.status === "completed") {
+    if (result.status === "completed" || result.status === "incomplete") {
+      if (result.status === "incomplete") {
+        const reason = [result.failureCode, result.errorMessage]
+          .filter(Boolean)
+          .join(": ");
+        console.warn(
+          `\n⚠️ Pentest ended incomplete${reason ? ` (${reason})` : ""}.`
+        );
+      }
       if (result.issuesCount > 0) {
         console.error(
           `\n❌ Pentest found ${result.issuesCount} security issues`

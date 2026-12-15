@@ -95,7 +95,15 @@ program
         pullRequest: options.pullRequest,
       });
 
-      if (result.status === "completed") {
+      if (result.status === "completed" || result.status === "incomplete") {
+        if (result.status === "incomplete") {
+          const reason = [result.failureCode, result.errorMessage]
+            .filter(Boolean)
+            .join(": ");
+          console.warn(
+            `\n⚠️ Pentest ended incomplete${reason ? ` (${reason})` : ""}. Partial findings are still evaluated.`
+          );
+        }
         // Check for issues at or above the severity threshold
         const issuesAtThreshold = CI.getIssueCountAtOrAboveThreshold(
           result.issueCountsBySeverity,
@@ -159,6 +167,9 @@ program
       }
       if (status.completedAt) {
         console.log(`  Completed: ${status.completedAt}`);
+      }
+      if (status.failureCode) {
+        console.log(`  Failure Code: ${status.failureCode}`);
       }
       if (status.errorMessage) {
         console.log(`  Error:    ${status.errorMessage}`);
