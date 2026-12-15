@@ -14,7 +14,7 @@
     "check:dependency-pins": "node scripts/check-dependency-pins.mjs",
     "check:osv-gate": "bun --bun scripts/osv-gate.ts",
     "check:osv-config": "bun --bun scripts/osv-gate.ts --check-config",
-    "check:workflows": "actionlint .github/workflows/*.yml examples/github-actions/*.yml"
+    "check:workflows": "node scripts/check-workflows.mjs"
   },
   "keywords": [
     "security",

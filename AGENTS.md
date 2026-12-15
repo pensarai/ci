@@ -56,7 +56,7 @@ When you review a pull request in this repo, or are asked to, follow [`REVIEW.md
 - `src/bin/index.ts`: the `pensar` CLI (commander). `src/lib/ci.ts`: the Pensar API client it calls. `src/lib/gitlab.ts`: maps GitLab CI variables to that client.
 - `tsconfig.json`: `strict`, plus `noUnusedLocals` and `noUnusedParameters`, so `npm run build` fails on an unused import, local or parameter. The repo has no linter; the compiler is the unused-code check. Prefix a parameter a signature needs but the body does not read with `_`.
 - `src/test/baseSha.ts`: what `npm run check` runs, against the built `dist/`, so build first.
-- `scripts/`: the dependency pin check (`.mjs`, with a `node --test` file), and console's copies of the osv gate (`osv-gate.ts`, with the osv-scanner parsing it imports in `osv.ts`) and the daily scan's report (`security-findings.ts`), each with a `bun test` file beside it.
+- `scripts/`: the dependency pin check (`.mjs`, with a `node --test` file), the workflow lint wrapper (`check-workflows.mjs`, which runs actionlint on every `.yml` and `.yaml` workflow), and console's copies of the osv gate (`osv-gate.ts`, with the osv-scanner parsing it imports in `osv.ts`) and the daily scan's report (`security-findings.ts`), each with a `bun test` file beside it.
 - `examples/`: CI workflows for users; shipped in the npm package, as is `README.md`.
 - `.github/workflows/`: `ci.yml` (the checks on every PR, including `actionlint`, configured in `.github/actionlint.yaml`), `release.yml`, and the daily security scan: `security-daily.yml`, which calls `security-scan.yml` and `security-report.yml`.
 - `.github/renovate.json5`: this repository's Renovate config ([`dependencies.md`](docs/agents/dependencies.md#upgrades--renovate)).
