@@ -393,6 +393,84 @@ describe('scanAndCompare', () => {
     ]);
   });
 
+  it.each([
+    ['pip-vulnerable.txt', ['urllib3@1.26.4']],
+    ['pip-clean.txt', []],
+  ] as const)(
+    'compares pip requirements against the base: %s',
+    (fixture, blocked) => {
+      const requirements = (name: string) =>
+        readFileSync(join(__dirname, 'fixtures/osv', name), 'utf8');
+      const base = '/base/requirements-runtime.txt';
+      const head = '/head/requirements-runtime.txt';
+      const headText = requirements(fixture);
+      const [scanned] = scanAndCompare(
+        [pairOf(base, head, requirements('pip-clean.txt'), headText)],
+        'osv-scanner.toml',
+        (paths) => ({
+          results: paths.map((path) => ({
+            source: { path },
+            packages: [
+              pkg('aiofiles', '25.1.0'),
+              ...(path === head && fixture === 'pip-vulnerable.txt'
+                ? [
+                    pkg('urllib3', '1.26.4', [
+                      { id: 'GHSA-v845-jxx5-vc9f', score: '8.1' },
+                    ]),
+                  ]
+                : []),
+            ].map((record) => ({
+              ...record,
+              package: { ...record.package, ecosystem: 'PyPI' },
+            })),
+          })),
+        })
+      );
+      expect(
+        scanned.result.blocking.map((f) => `${f.pkg}@${f.version}`)
+      ).toEqual(blocked);
+      expect(
+        unreadPackages(
+          lockedPackages(head, headText),
+          scanned.head,
+          scanned.ignored,
+          head
+        ).missing
+      ).toEqual([]);
+    }
+  );
+
+  it.each([
+    ['1.26', '1.26.4', false],
+    ['1.26.4', '1.26', true],
+    ['v1.26', 'V1.26.4', false],
+    ['V1.26.4', 'v1.26', true],
+  ] as const)(
+    'classifies an affected PyPI version change from %s to %s',
+    (from, to, blocked) => {
+      const base = '/base/requirements.txt';
+      const head = '/head/requirements.txt';
+      const urllib3 = (version: string) => {
+        const entry = pkg('urllib3', version, [
+          { id: 'GHSA-v845-jxx5-vc9f', score: '8.1' },
+        ]);
+        entry.package.ecosystem = 'PyPI';
+        return entry;
+      };
+      const [{ result }] = scanAndCompare(
+        [pairOf(base, head, `urllib3==${from}`, `urllib3==${to}`)],
+        'osv-scanner.toml',
+        fakeScanner([], { [base]: [urllib3(from)], [head]: [urllib3(to)] })
+      );
+      expect(result.blocking.map((f) => f.version)).toEqual(
+        blocked ? [to] : []
+      );
+      expect(result.existing.map((f) => f.version)).toEqual(
+        blocked ? [] : [to]
+      );
+    }
+  );
+
   it('fails when the scan fails', () => {
     expect(() =>
       scanAndCompare(pair, 'osv-scanner.toml', () => {
@@ -952,6 +1030,46 @@ const PACKAGE_LOCK = JSON.stringify({
 });
 
 describe('lockedPackages', () => {
+  it('does not continue a pip comment into the next pin', () => {
+    expect(
+      lockedPackages('requirements.txt', '# comment \\\naiofiles==25.1.0')
+        .registry
+    ).toEqual(new Set(['aiofiles@25.1.0']));
+  });
+
+  it('reads pip hashes with a space before the digest', () => {
+    expect(
+      lockedPackages(
+        'requirements.txt',
+        'aiofiles==25.1.0 --hash sha256:abcdef'
+      ).registry
+    ).toEqual(new Set(['aiofiles@25.1.0']));
+  });
+
+  it('reads hash-locked pip pins across continuation lines', () => {
+    const text = [
+      '--require-hashes',
+      'Typing_Extensions==4.15.0 \\',
+      '    --hash=sha256:abcdef # comment',
+      'typing-extensions==4.15.0',
+    ].join('\n');
+    const locked = lockedPackages('requirements-idb.txt', text);
+    expect(locked.registry).toEqual(new Set(['typing-extensions@4.15.0']));
+    const scan = scanOf(pkg('Typing_Extensions', '4.15.0'));
+    expect(
+      unreadPackages(locked, scan, new Set(), 'requirements-idb.txt').missing
+    ).toEqual([]);
+  });
+
+  it.each([
+    'urllib3>=1.26',
+    '-r other.txt',
+    'urllib3 @ https://example.test/file.whl',
+  ])('rejects an unsupported pip declaration: %s', (line) => {
+    expect(() => lockedPackages('requirements.txt', line)).toThrow(
+      'requirement 1 must be an exact registry pin'
+    );
+  });
   it('reads the distinct registry packages of a bun.lock, aliases under their real name', () => {
     const locked = lockedPackages('bun.lock', BUN_LOCK);
     expect([...locked.registry].sort()).toEqual([
@@ -1018,7 +1136,7 @@ describe('lockedPackages', () => {
       )
     ).toThrow('no packages map');
     expect(() => lockedPackages('yarn.lock', '')).toThrow(
-      'reads bun.lock and package-lock.json only'
+      'reads bun.lock, package-lock.json and requirements*.txt only'
     );
     expect(() => lockedPackages('bun.lock', '{ "packages": ')).toThrow(
       SyntaxError
@@ -1439,6 +1557,94 @@ describe('the PR gate in redacted mode', () => {
       expect(res.stdout).toContain('OSV gate did not complete');
       expect(res.status).toBe(2);
       expect(readdirSync(temp)).toEqual([]);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('requirements discovery', () => {
+  it('scans tracked root and nested requirements in PR and full scans', () => {
+    const work = mkdtempSync(join(tmpdir(), 'osv-gate-requirements-'));
+    try {
+      const repo = join(work, 'repo');
+      const bin = join(work, 'bin');
+      const nested = 'python tools/requirements-dev.txt';
+      mkdirSync(join(repo, 'python tools'), { recursive: true });
+      mkdirSync(bin);
+      writeFileSync(join(repo, 'osv-scanner.toml'), '');
+      writeFileSync(join(repo, 'package-lock.json'), '{"packages":{}}');
+      writeFileSync(join(repo, 'requirements.txt'), 'existing==1.0');
+      const git = (...args: string[]) => {
+        const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+        expect(result.status, result.stderr).toBe(0);
+      };
+      git('init', '-q');
+      git('add', '.');
+      git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
+      writeFileSync(join(repo, nested), 'introduced==1.0');
+      git('add', '--', nested);
+      writeFileSync(join(repo, 'requirements-untracked.txt'), '-r other.txt');
+      const existing = pkg('existing', '1.0', [
+        { id: 'GHSA-existing', score: '9.0' },
+      ]);
+      const introduced = pkg('introduced', '1.0', [
+        { id: 'GHSA-introduced', score: '9.0' },
+      ]);
+      writeFileSync(
+        join(bin, 'osv-scanner'),
+        `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+const results = args.flatMap((arg, i) => {
+  if (arg !== '-L') return [];
+  const path = args[i + 1];
+  return [{
+    source: { path },
+    packages: [path.endsWith('/requirements.txt')
+      ? ${JSON.stringify(existing)}
+      : ${JSON.stringify(introduced)}]
+  }];
+});
+console.log(JSON.stringify({ results }));
+`,
+        { mode: 0o755 }
+      );
+      const gate = (...args: string[]) =>
+        spawnSync('bun', [join(__dirname, 'osv-gate.ts'), ...args], {
+          cwd: repo,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            GITHUB_STEP_SUMMARY: '',
+          },
+        });
+      const pr = gate('--base', 'HEAD', '--redact');
+      expect(pr.status, pr.stderr || pr.stdout).toBe(1);
+      expect(pr.stdout).toContain('GHSA-introduced');
+      expect(pr.stdout).toContain(REDACTED_DETAIL);
+      expect(pr.stdout).not.toContain('GHSA-existing');
+      expect(pr.stdout).not.toContain('requirements-untracked.txt');
+
+      const full = gate('--full', '--json');
+      expect(full.status, full.stderr).toBe(1);
+      const report = JSON.parse(full.stdout);
+      expect(report.lockfiles).toEqual([
+        'package-lock.json',
+        nested,
+        'requirements.txt',
+      ]);
+      expect(report.problems).toEqual([]);
+      expect(report.findings).toMatchObject([
+        { lockfile: nested, advisory: 'GHSA-introduced', direct: true },
+        { lockfile: 'requirements.txt', advisory: 'GHSA-existing', direct: true },
+      ]);
+
+      const redacted = gate('--full', '--redact');
+      expect(redacted.status, redacted.stderr).toBe(1);
+      expect(redacted.stdout).toContain('2 unaccepted advisories');
+      expect(redacted.stdout).not.toContain('GHSA-');
+      expect(redacted.stdout).not.toContain('requirements');
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

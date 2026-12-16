@@ -81,9 +81,9 @@ jobs:
           advanced-security: false
           annotations: true
 
-  # Workflows with actionlint: expressions, `needs:`, inputs, and the scripts in
-  # `run:` steps through shellcheck. It lints this repository's workflows and the
-  # examples users copy. zizmor covers workflow security; this covers correctness.
+  # Tracked shell scripts with shellcheck, and workflows with actionlint:
+  # expressions, `needs:`, inputs, and `run:` steps through shellcheck. Lints both
+  # this repository's workflows and the examples users copy.
   actionlint:
     name: actionlint
     runs-on: ubuntu-latest
@@ -120,6 +120,8 @@ jobs:
           echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$bin" actionlint
           echo "$bin" >> "$GITHUB_PATH"
+      - name: Lint shell scripts
+        run: scripts/shellcheck.sh
       - name: Lint workflows
         env:
           SHELLCHECK_OPTS: --severity=warning
