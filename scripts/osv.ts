@@ -95,6 +95,11 @@ export function nearestFix(version: string, fixed: string[]): string | null {
   return above[0] ?? null;
 }
 
+/** OpenSSF malicious-package advisories carry a `MAL-` id, as the id or as an alias of a GHSA. */
+export function isMalwareAdvisory(ids: readonly string[]): boolean {
+  return ids.some((i) => i.startsWith('MAL-'));
+}
+
 export function severityOf(maxSeverity: string | undefined): {
   severity: Severity;
   score: number | null;
@@ -139,7 +144,7 @@ export function findingsFromScan(scan: OsvScan): OsvFinding[] {
         pkg: p.package.name,
         version: p.package.version,
         ...severityOf(group.max_severity),
-        malware: ids.some((i) => i.startsWith('MAL-')),
+        malware: isMalwareAdvisory(ids),
         fixAvailable: fixEvents.length > 0,
         fixedIn: nearestFix(
           p.package.version,
@@ -278,7 +283,7 @@ export function parseJsonWithTrailingCommas(text: string): unknown {
   return JSON.parse(out.join(''));
 }
 
-const DEPENDENCY_FIELDS = [
+export const DEPENDENCY_FIELDS = [
   'dependencies',
   'devDependencies',
   'optionalDependencies',
@@ -291,12 +296,37 @@ const DEPENDENCY_FIELDS = [
  * entries (keys without `node_modules/`) of a package-lock.json. Anything else
  * is transitive, including another copy of a direct dependency nested under a
  * package that pins it, which upgrading the manifest leaves where it is.
+ *
+ * An npm v1 lockfile has no `packages` map and records no manifest: its
+ * root's dependencies come from `rootManifest`, the package.json beside it,
+ * resolved to the top-level `dependencies` entries. Without one, null.
  */
-export function directDependencies(path: string, text: string): Set<string> {
+export function directDependencies(
+  path: string,
+  text: string,
+  rootManifest?: Record<string, unknown>
+): Set<string> | null {
   const isBun = basename(path) === 'bun.lock';
   const lock = (
     isBun ? parseJsonWithTrailingCommas(text) : JSON.parse(text)
   ) as Record<string, unknown>;
+  if (!isBun && lock.packages === undefined) {
+    if (!rootManifest) return null;
+    const hoisted = (lock.dependencies ?? {}) as Record<
+      string,
+      { version?: unknown } | undefined
+    >;
+    const direct = new Set<string>();
+    for (const field of DEPENDENCY_FIELDS) {
+      const deps = rootManifest[field];
+      if (!deps || typeof deps !== 'object') continue;
+      for (const name of Object.keys(deps)) {
+        const version = hoisted[name]?.version;
+        if (typeof version === 'string') direct.add(`${name}@${version}`);
+      }
+    }
+    return direct;
+  }
   const packages = (lock.packages ?? {}) as Record<string, unknown>;
   const manifests: [string, Record<string, unknown>][] = (
     isBun
