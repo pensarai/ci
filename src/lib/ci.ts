@@ -159,7 +159,15 @@ const ScanProgressObject = z.object({
 const ScanStatusResponseObject = z.object({
   scanId: z.string(),
   label: z.string(),
-  status: z.enum(["queued", "running", "completed", "failed", "paused"]),
+  status: z.enum([
+    "queued",
+    "running",
+    "completed",
+    "incomplete",
+    "failed",
+    "paused",
+  ]),
+  failureCode: z.string().nullable().optional(),
   startedAt: z.string().nullable(),
   completedAt: z.string().nullable(),
   errorMessage: z.string().nullable(),
@@ -363,10 +371,25 @@ export async function pollScanStatus(
 
     if (status.status === "failed") {
       if (progressShown) process.stdout.write("\n");
-      throw new Error(`Pentest failed: ${status.errorMessage}`);
+      const detail = [status.failureCode, status.errorMessage]
+        .filter(Boolean)
+        .join(": ");
+      throw new Error(`Pentest failed${detail ? `: ${detail}` : ""}`);
     }
 
-    if (status.status === "completed") {
+    if (
+      (status.status === "incomplete" ||
+        (status.status === "completed" && Boolean(status.failureCode))) &&
+      status.failureCode !== "some-targets-incomplete"
+    ) {
+      if (progressShown) process.stdout.write("\n");
+      const detail = [status.failureCode, status.errorMessage]
+        .filter(Boolean)
+        .join(": ");
+      throw new Error(`Pentest ended incomplete${detail ? `: ${detail}` : ""}`);
+    }
+
+    if (status.status === "completed" || status.status === "incomplete") {
       if (progressShown) process.stdout.write("\n");
       return status;
     }
@@ -470,7 +493,7 @@ export async function runScan(
   });
 
   console.log(
-    `Pentest ${label} completed with ${finalStatus.issuesCount} issues`
+    `Pentest ${label} ${finalStatus.status} with ${finalStatus.issuesCount} issues`
   );
 
   return finalStatus;
