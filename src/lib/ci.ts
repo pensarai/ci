@@ -371,7 +371,21 @@ export async function pollScanStatus(
 
     if (status.status === "failed") {
       if (progressShown) process.stdout.write("\n");
-      throw new Error(`Pentest failed: ${status.errorMessage}`);
+      const detail = [status.failureCode, status.errorMessage]
+        .filter(Boolean)
+        .join(": ");
+      throw new Error(`Pentest failed${detail ? `: ${detail}` : ""}`);
+    }
+
+    if (
+      status.status === "incomplete" &&
+      status.failureCode !== "some-targets-incomplete"
+    ) {
+      if (progressShown) process.stdout.write("\n");
+      const detail = [status.failureCode, status.errorMessage]
+        .filter(Boolean)
+        .join(": ");
+      throw new Error(`Pentest ended incomplete${detail ? `: ${detail}` : ""}`);
     }
 
     if (status.status === "completed" || status.status === "incomplete") {
