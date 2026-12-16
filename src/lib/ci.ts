@@ -378,7 +378,8 @@ export async function pollScanStatus(
     }
 
     if (
-      status.status === "incomplete" &&
+      (status.status === "incomplete" ||
+        (status.status === "completed" && Boolean(status.failureCode))) &&
       status.failureCode !== "some-targets-incomplete"
     ) {
       if (progressShown) process.stdout.write("\n");
