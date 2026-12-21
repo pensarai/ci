@@ -105,26 +105,27 @@ program
           );
         }
         // Check for issues at or above the severity threshold
-        const issuesAtThreshold = CI.getIssueCountAtOrAboveThreshold(
-          result.issueCountsBySeverity,
-          severityThreshold
-        );
-
-        if (issuesAtThreshold > 0) {
-          console.error(
-            `\n❌ Pentest found ${issuesAtThreshold} security issue(s) at severity "${severityThreshold}" or higher`
+        const { issueCountsBySeverity } = result;
+        if (issueCountsBySeverity) {
+          const issuesAtThreshold = CI.getIssueCountAtOrAboveThreshold(
+            issueCountsBySeverity,
+            severityThreshold
           );
-          if (result.issueCountsBySeverity) {
+          if (issuesAtThreshold > 0) {
+            console.error(
+              `\n❌ Pentest found ${issuesAtThreshold} security issue(s) at severity "${severityThreshold}" or higher`
+            );
             console.error("  Issue breakdown:");
             for (const level of CI.SEVERITY_LEVELS) {
-              const count = result.issueCountsBySeverity[level];
+              const count = issueCountsBySeverity[level];
               if (count > 0) {
                 console.error(`    ${level}: ${count}`);
               }
             }
+            process.exit(1);
           }
-          process.exit(1);
-        } else if (result.issuesCount > 0) {
+        }
+        if (result.issuesCount > 0) {
           // There are issues but none at or above the threshold
           console.log(
             `\n✅ Pentest completed. Found ${result.issuesCount} issue(s), but none at severity "${severityThreshold}" or higher.`
