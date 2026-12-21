@@ -12,6 +12,14 @@ const directory = mkdtempSync(join(tmpdir(), "pensar-base-sha-"));
 const preload = join(directory, "fetch.cjs");
 writeFileSync(preload, `
 global.fetch = async (url, init) => {
+  if (url.endsWith('/ci/status/test-scan') && process.env.TEST_SCAN_RESULT) {
+    return new Response(JSON.stringify({
+      scanId:'test-scan', label:'TEST-1', status:'completed',
+      startedAt:null, completedAt:null, errorMessage:null, issuesCount:2,
+      reportReady:true,
+      ...(process.env.TEST_SCAN_RESULT === 'with-counts' && {issueCountsBySeverity:{high:1, low:1}}),
+    }), {status:200});
+  }
   if (!url.endsWith('/ci/dispatch')) throw new Error('Unexpected URL');
   process.stdout.write('DISPATCH:' + init.body + '\\n');
   if (process.env.TEST_DISPATCH_BUFFERED) {
@@ -118,7 +126,22 @@ async function check() {
       assert.match(buffered.stdout, /Pentest skipped: Scan skipped: commit threshold not yet reached/);
       assert.ok(!buffered.stdout.includes("dispatched"), buffered.stdout);
     }
+
+    const blocking = cli(["--severity", "high"], { TEST_SCAN_RESULT: "with-counts" }, true);
+    assert.equal(blocking.status, 1, blocking.stderr);
+    assert.match(blocking.stderr, /Pentest found 1 security issue\(s\) at severity "high" or higher/);
+    assert.match(blocking.stderr, /Issue breakdown:\n {4}high: 1\n {4}low: 1/);
+
+    for (const result of [
+      cli([], { TEST_SCAN_RESULT: "with-counts" }, true),
+      cli(["--severity", "high"], { TEST_SCAN_RESULT: "without-counts" }, true),
+    ]) {
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /Found 2 issue\(s\), but none at severity/);
+      assert.doesNotMatch(result.stderr, /Issue breakdown/);
+    }
     console.log("Explicit commit range checks passed");
+    console.log("CLI severity breakdown checks passed");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
