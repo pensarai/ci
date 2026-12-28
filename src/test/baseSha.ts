@@ -18,6 +18,7 @@ global.fetch = async (url, init) => {
       startedAt:null, completedAt:null, errorMessage:null, issuesCount:2,
       reportReady:true,
       ...(process.env.TEST_SCAN_RESULT === 'with-counts' && {issueCountsBySeverity:{high:1, low:1}}),
+      ...(process.env.TEST_SCAN_PROGRESS && {progress:JSON.parse(process.env.TEST_SCAN_PROGRESS)}),
     }), {status:200});
   }
   if (!url.endsWith('/ci/dispatch')) throw new Error('Unexpected URL');
@@ -140,8 +141,31 @@ async function check() {
       assert.match(result.stdout, /Found 2 issue\(s\), but none at severity/);
       assert.doesNotMatch(result.stderr, /Issue breakdown/);
     }
+
+    for (const totalEndpoints of [4, 0, -1, undefined]) {
+      const result = cli([], {
+        TEST_SCAN_RESULT: "without-counts",
+        ...(totalEndpoints !== undefined && {
+          TEST_SCAN_PROGRESS: JSON.stringify({ completedEndpoints: 1, totalEndpoints }),
+        }),
+      }, true);
+      assert.equal(result.status, 0, result.stderr);
+      const expected = totalEndpoints === 4
+        ? `${"█".repeat(8)}${"░".repeat(22)} 25% (1/4 endpoints)`
+        : "status: completed...Pentest TEST-1 completed with 2 issues";
+      assert.equal(result.stdout.split("\r")[1]?.split("\n")[0], `  TEST-1 ${expected}`);
+    }
+
+    const invalidProgress = cli([], {
+      TEST_SCAN_RESULT: "without-counts",
+      TEST_SCAN_PROGRESS: JSON.stringify({ completedEndpoints: 1 }),
+    }, true);
+    assert.equal(invalidProgress.status, 1, invalidProgress.stderr);
+    assert.match(invalidProgress.stderr, /totalEndpoints/);
+
     console.log("Explicit commit range checks passed");
     console.log("CLI severity breakdown checks passed");
+    console.log("Poll progress rendering checks passed");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
