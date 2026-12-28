@@ -328,7 +328,7 @@ function renderProgressBar(
   total: number
 ): void {
   const barWidth = 30;
-  const ratio = total > 0 ? completed / total : 0;
+  const ratio = completed / total;
   const percent = Math.round(ratio * 100);
   const filled = Math.round(ratio * barWidth);
   const empty = barWidth - filled;
